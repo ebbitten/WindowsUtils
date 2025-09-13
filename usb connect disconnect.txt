@@ -1,0 +1,49 @@
+# Live device connect/disconnect watcher (press Enter to stop)
+$targets = @(
+  @{ Path='System'; XPath="*[System[Provider[@Name='Kernel-PnP' or @Name='PlugPlayManager']
+                                 and (EventID=2003 or EventID=2100 or EventID=2101 or EventID=2102 or EventID=2103 or EventID=2106)]]" },
+  @{ Path='Microsoft-Windows-UserPnp/Operational';     XPath="*[*]" },
+  @{ Path='Microsoft-Windows-UserPnp/DeviceInstall';    XPath="*[*]" },
+  @{ Path='Microsoft-Windows-DriverFrameworks-UserMode/Operational'; XPath="*[*]" }
+)
+
+$watchers = @()
+function Start-Watcher($path,$xpath){
+  try {
+    $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($path,
+          [System.Diagnostics.Eventing.Reader.PathType]::LogName, $xpath)
+    $w = New-Object System.Diagnostics.Eventing.Reader.EventLogWatcher($q)
+    Register-ObjectEvent -InputObject $w -EventName EventRecordWritten `
+      -SourceIdentifier "watch_$($path)" -Action {
+        $rec = $Event.SourceEventArgs.EventRecord
+        if ($null -ne $rec) {
+          $msg = $rec.FormatDescription()
+          [pscustomobject]@{
+            Time     = $rec.TimeCreated
+            Log      = $rec.LogName
+            Id       = $rec.Id
+            Provider = $rec.ProviderName
+            Message  = $msg
+          } | Format-List
+        }
+      } | Out-Null
+    $w.Enabled = $true
+    Write-Host "Watching $path"
+    return $w
+  } catch {
+    Write-Host "Skipping $path -> $($_.Exception.Message)"
+    return $null
+  }
+}
+
+foreach ($t in $targets) {
+  $w = Start-Watcher -path $t.Path -xpath $t.XPath
+  if ($w) { $watchers += $w }
+}
+
+Write-Host "`nListening. Wiggle cables or wait for the chime. Press Enter to stop..."
+[Console]::ReadLine() | Out-Null
+
+$watchers | ForEach-Object { $_.Enabled = $false }
+Unregister-Event -SourceIdentifier * -ErrorAction SilentlyContinue
+Remove-Job * -Force -ErrorAction SilentlyContinue
